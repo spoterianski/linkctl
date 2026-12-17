@@ -3,7 +3,8 @@ use serde::Serialize;
 use super::Context;
 use crate::camera::activity::Holder;
 use crate::camera::controls::Control;
-use crate::camera::insta360::link2;
+use crate::camera::insta360::{link1, link2};
+use crate::camera::model::Model;
 use crate::camera::{self, Camera};
 use crate::cli::StatusArgs;
 use crate::error::Result;
@@ -207,7 +208,12 @@ fn read_state(cam: &Camera, ctx: &Context) -> State {
             .flatten();
         s.wb = Some((auto != 0, temp));
     }
-    match link2::read_tracking(cam.device()) {
+    let tracking = if cam.info().model == Model::Link {
+        link1::read_tracking(cam.device())
+    } else {
+        link2::read_tracking(cam.device())
+    };
+    match tracking {
         Ok(t) => s.tracking = Some(t.enabled),
         Err(e) => ctx.out.debug(format!("tracking state unavailable: {e}")),
     }

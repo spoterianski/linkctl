@@ -28,6 +28,23 @@ Insta360 Link 2, USB `2e1a:4c04`, Linux 7.1.9, `uvcvideo`.
 Standard V4L2 pan/tilt SET works on this camera. Reports to the contrary in
 other projects are noted below but were not reproduced.
 
+## Original Insta360 Link validation (AI tracking)
+
+Hardware: original Insta360 Link (`2e1a:4c01`), firmware `v1.4.8.8_build2`,
+Omarchy 4.6.1, Linux 7.3.6, `uvcvideo`.
+
+| item | observation |
+|------|-------------|
+| XU 11 / 0x02 | `GET_LEN` = 1, `GET_INFO` = 0x03, `GET_CUR` = 0x00. `SET_CUR` `0x01` while streaming returned success, but `GET_CUR` stayed `0x00` and the gimbal did not enter tracking on this firmware. |
+| XU 9 / 0x02 | `GET_LEN` = 52, `GET_INFO` = 0x03. Byte 0 is the mode (`0x00` normal, `0x01` AI tracking), byte 1 is `0x00` for tracking. Bytes 2..51 carry device state (non-zero values observed near the end) and must be preserved. |
+| transition | After `SET_CUR`, byte 0 briefly reads `0xFF`, then settles to the requested mode within ~100–300 ms. |
+| streaming | Writes only take effect while a video stream is active; the register reads `0x00` while the camera is idle. |
+| write test | With video streaming, `on`/`off` settle to `0x01`/`0x00` on readback; with tracking on, the gimbal follows the subject. |
+
+The original Link therefore uses unit 9 selector 0x02 for tracking, while the
+Link 2 family uses unit 11 selector 0x02. `link1.rs` implements the 52-byte
+mode payload (read-modify-write, polling out of `0xFF`) only for `Model::Link`.
+
 ## Reference projects
 
 ### fmontes/insta360-link-cli — MIT
@@ -119,15 +136,18 @@ pan/tilt) and 0x1A (gimbal center) are original-Link specific.
 
 1. **PTZ and image controls use standard V4L2.** Verified on hardware;
    no vendor path is needed or implemented for them.
-2. **Tracking uses unit 11 / selector 0x02 (1 byte).** Two independent
-   projects confirm it (one on Link 2), the payload is fully understood,
-   it is readable, reversible and does not require the multi-step protocol
-   of the unit-9 mode payload. The unit id is confirmed against the GUID in
-   the USB descriptors before every write.
-3. **The unit-9 AI mode payload is read-only** in `linkctl` (for `info`).
-   Its length differs between firmwares (60 vs 61) and the documented write
-   protocol is fragile enough that a mis-step is a plausible cause of the
-   reported hangs. DeskView/Whiteboard/Overhead therefore remain future work.
+2. **Tracking is model-specific.** Link 2 / 2C / 2 Pro use unit 11 /
+   selector 0x02 (1 byte, `01`/`00`), confirmed by two independent projects
+   and the development camera. The original Link uses the 52-byte unit 9 /
+   selector 0x02 mode payload (`01` tracking / `00` normal, RMW bytes 2..51,
+   polling out of `0xFF`), hardware-validated on firmware 1.4.8.8. The unit
+   id is confirmed against the GUID in the USB descriptors before every write.
+3. **The unit-9 AI mode payload is read-only for the Link 2 family** in
+   `linkctl` (for `info`). Its length differs between firmwares (60 vs 61)
+   and the documented write protocol is fragile enough that a mis-step is a
+   plausible cause of the reported hangs. On the original Link the 52-byte
+   layout is written only by `link1.rs` for tracking; DeskView/Whiteboard/
+   Overhead remain future work on all models.
 4. **No libusb, no driver detach.** Every reported hang involves one of
    those.
 5. **Unit ids are validated by GUID, never assumed.**

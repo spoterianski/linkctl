@@ -35,9 +35,10 @@ on the same video node. This has three consequences:
 * other applications keep working while `linkctl` talks to the camera;
 * the driver serialises our requests with regular control traffic.
 
-Two vendor controls are written: AI tracking on/off (unit 11, selector
-0x02, 1 byte) and Link 2C digital framing (unit 10, selector 0x13, 8 bytes;
-see `link2c-framing.md`). Every vendor write goes through
+The vendor controls written are AI tracking on/off (unit 11, selector 0x02,
+1 byte on the Link 2 family; unit 9, selector 0x02, 52 bytes on the original
+Link) and Link 2C digital framing (unit 10, selector 0x13, 8 bytes; see
+`link2c-framing.md`). Every vendor write goes through
 `V4l2Device::xu_write`, which requires a static `XuControl` descriptor.
 The write path and its callers enforce:
 
@@ -46,16 +47,22 @@ The write path and its callers enforce:
 3. the device's `GET_INFO` advertises SET support;
 4. the unit id carries the expected GUID in the USB descriptors
    (checked by the tracking/framing code before any write);
-5. the payload preserves current values: tracking uses read-modify-write;
-   framing preserves unspecified coordinates from unit 9 mode-state readback
-   and zoom from V4L2, then encodes the fully documented Host PTZ payload;
-6. the value is read back afterwards and a mismatch is reported.
+5. the payload preserves current values: tracking uses read-modify-write
+   (on the original Link bytes 2..51 of the 52-byte mode payload are
+   preserved); framing preserves unspecified coordinates from unit 9
+   mode-state readback and zoom from V4L2, then encodes the fully documented
+   Host PTZ payload;
+6. the value is read back afterwards and a mismatch is reported; the
+   original Link's mode register is polled out of the `0xFF` transition
+   sentinel before reporting.
 
 Read-only vendor queries (`GET_LEN`, `GET_INFO`, `GET_CUR`) are used for
 diagnostics (`info`, `status`, `tracking status`). The unit-9 "AI mode"
-payload is read with the length the device reports because it differs
-between firmware versions (61 bytes documented elsewhere, 60 on the
-development camera). It is never written.
+payload is read with the length the device reports for the Link 2 family
+because it differs between firmware versions (61 bytes documented elsewhere,
+60 on the development camera); it is never written there. The original
+Link's fixed 52-byte payload is written only for tracking (byte 0 mode,
+byte 1 flag, bytes 2..51 preserved).
 
 ## Why the kernel driver is never detached
 
@@ -95,7 +102,9 @@ explicitly. Read commands and `preview` are always allowed.
 * EEPROM or persistent configuration writes;
 * writes to unknown selectors, units or payload lengths;
 * generic extension-unit scanning or fuzzing;
-* writes to the 60/61-byte AI mode payload (unit 9, selector 0x02);
+* writes to the Link 2 family's 60/61-byte AI mode payload (unit 9,
+  selector 0x02); the original Link's 52-byte payload is written only for
+  tracking;
 * constructing vendor payloads with unknown fields or discarding unspecified
   user settings;
 * detaching the kernel driver or resetting the USB device;

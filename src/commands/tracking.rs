@@ -1,9 +1,14 @@
-//! AI tracking via the Link 2 AI extension unit. Experimental.
+//! AI tracking via the vendor extension units. Experimental.
+//!
+//! The original Link uses the unit 9 mode control (see [`link1`]); Link 2 /
+//! 2C / 2 Pro use the AI unit 11 register.
 
 use serde::Serialize;
 
 use super::Context;
-use crate::camera::insta360::link2::{self, guid, XU_AI_UNIT};
+use crate::camera::insta360::link1;
+use crate::camera::insta360::link2::{self, guid, TrackingState, XU_AI_UNIT};
+use crate::camera::model::Model;
 use crate::camera::Camera;
 use crate::cli::TrackingAction;
 use crate::error::{Error, Result};
@@ -16,7 +21,7 @@ struct TrackingJson {
     warning: Option<String>,
 }
 
-fn emit(ctx: &Context, state: link2::TrackingState, warning: Option<String>) {
+fn emit(ctx: &Context, state: TrackingState, warning: Option<String>) {
     let json = TrackingJson {
         tracking: state.enabled,
         raw: state.raw,
@@ -34,12 +39,16 @@ fn emit(ctx: &Context, state: link2::TrackingState, warning: Option<String>) {
     );
 }
 
-/// Require a Link 2-compatible model whose unit 11 carries the AI GUID.
+/// Require the model-specific unit: the original Link uses unit 9 (INFO);
+/// Link 2-compatible models use unit 11 (AI).
 fn check_unit(cam: &Camera) -> Result<()> {
     let info = cam.info();
+    if info.model == Model::Link {
+        return link1::check_unit(cam);
+    }
     if !info.model.supports_link2_protocol() {
         return Err(Error::Vendor(format!(
-            "tracking is only implemented for the Insta360 Link 2 and Link 2C (found {})",
+            "tracking is not implemented for {}",
             info.model
         )));
     }
@@ -48,20 +57,36 @@ fn check_unit(cam: &Camera) -> Result<()> {
     link2::confirm_unit(&units, XU_AI_UNIT, &guid::AI)
 }
 
+fn read(cam: &Camera) -> Result<TrackingState> {
+    if cam.info().model == Model::Link {
+        link1::read_tracking(cam.device())
+    } else {
+        link2::read_tracking(cam.device())
+    }
+}
+
+fn write(cam: &Camera, enabled: bool) -> Result<TrackingState> {
+    if cam.info().model == Model::Link {
+        link1::write_tracking(cam.device(), enabled)
+    } else {
+        link2::write_tracking(cam.device(), enabled)
+    }
+}
+
 pub fn run(ctx: &Context, action: Option<TrackingAction>) -> Result<()> {
     let action = action.unwrap_or(TrackingAction::Status);
     match action {
         TrackingAction::Status => {
             let cam = ctx.open_camera()?;
             check_unit(&cam)?;
-            let state = link2::read_tracking(cam.device())?;
+            let state = read(&cam)?;
             emit(ctx, state, None);
             Ok(())
         }
         TrackingAction::On | TrackingAction::Off | TrackingAction::Toggle => {
             let cam = ctx.open_camera_for_control()?;
             check_unit(&cam)?;
-            let current = link2::read_tracking(cam.device())?;
+            let current = read(&cam)?;
             let target = match action {
                 TrackingAction::On => true,
                 TrackingAction::Off => false,
@@ -72,7 +97,7 @@ pub fn run(ctx: &Context, action: Option<TrackingAction>) -> Result<()> {
                 current.raw,
                 u8::from(target)
             ));
-            let after = link2::write_tracking(cam.device(), target)?;
+            let after = write(&cam, target)?;
             let warning = if after.enabled != target {
                 Some(
                     "The camera did not confirm the change. Vendor settings are only \

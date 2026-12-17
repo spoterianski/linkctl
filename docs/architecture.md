@@ -28,6 +28,7 @@ src/
     model.rs         VID/PID -> Model
     insta360/
       xu.rs          UVCIOC_CTRL_QUERY wrapper with write policy checks
+      link1.rs       original Link tracking (unit 9 52-byte mode control)
       link2.rs       Link 2 XU GUIDs/constants, tracking, descriptor parser
 tests/
   hardware.rs        opt-in, #[ignore]d tests against a real camera
